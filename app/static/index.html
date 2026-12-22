@@ -1,0 +1,753 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Caller Attribute Inference</title>
+  <style>
+    :root {
+      color-scheme: light dark;
+      --bg: #f6f7f9;
+      --card: #ffffff;
+      --border: #d8dee6;
+      --text: #18202c;
+      --muted: #5b6778;
+      --accent: #1d4ed8;
+      --accent-hover: #1e40af;
+      --danger: #b91c1c;
+      --danger-bg: #fef2f2;
+      --good: #15803d;
+      --degraded: #b45309;
+      --insufficient: #b91c1c;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #0f141c;
+        --card: #171e29;
+        --border: #2a3444;
+        --text: #e6edf5;
+        --muted: #9aa7b8;
+        --accent: #3b82f6;
+        --accent-hover: #2563eb;
+        --danger: #fca5a5;
+        --danger-bg: #3b1818;
+        --good: #4ade80;
+        --degraded: #fbbf24;
+        --insufficient: #f87171;
+      }
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 24px 16px;
+      font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.5;
+    }
+    main {
+      max-width: 560px;
+      margin: 0 auto;
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 24px;
+    }
+    h1 {
+      margin: 0 0 6px;
+      font-size: 1.35rem;
+    }
+    p.subtitle {
+      margin: 0 0 20px;
+      color: var(--muted);
+      font-size: 0.92rem;
+    }
+    section {
+      padding: 14px 0;
+      border-top: 1px solid var(--border);
+    }
+    h2 {
+      margin: 0 0 10px;
+      font-size: 1rem;
+    }
+    .row {
+      display: flex;
+      gap: 10px;
+      flex-wrap: wrap;
+      align-items: center;
+    }
+    button {
+      padding: 8px 14px;
+      border: 1px solid transparent;
+      border-radius: 6px;
+      background: var(--accent);
+      color: #ffffff;
+      font-size: 0.92rem;
+      font-weight: 500;
+      cursor: pointer;
+    }
+    button:hover:not(:disabled) {
+      background: var(--accent-hover);
+    }
+    button.secondary {
+      background: transparent;
+      color: var(--text);
+      border-color: var(--border);
+    }
+    button:disabled {
+      opacity: 0.55;
+      cursor: not-allowed;
+    }
+    .status {
+      font-size: 0.9rem;
+      color: var(--muted);
+    }
+    .error {
+      margin-top: 14px;
+      padding: 10px 12px;
+      border-radius: 6px;
+      background: var(--danger-bg);
+      color: var(--danger);
+      font-size: 0.9rem;
+    }
+    .hidden { display: none; }
+    dl {
+      display: grid;
+      grid-template-columns: 165px 1fr;
+      gap: 8px 12px;
+      margin: 0;
+    }
+    dt {
+      color: var(--muted);
+      font-size: 0.9rem;
+    }
+    dd {
+      margin: 0;
+      font-weight: 600;
+    }
+    .quality-good { color: var(--good); }
+    .quality-degraded { color: var(--degraded); }
+    .quality-insufficient { color: var(--insufficient); }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>Caller Attribute Inference</h1>
+    <p class="subtitle">Stream live audio over WebSocket, record a clip, or upload a file (max 10 MB, processed in memory only).</p>
+
+    <section aria-labelledby="live-heading">
+      <h2 id="live-heading">Live Stream (WebSocket)</h2>
+      <div class="row">
+        <button id="live-start-btn" type="button">Live</button>
+        <button id="live-stop-btn" type="button" class="secondary" disabled>Stop</button>
+        <span id="live-status" class="status" role="status">Idle</span>
+      </div>
+    </section>
+
+    <section aria-labelledby="mic-heading">
+      <h2 id="mic-heading">Record Clip</h2>
+      <div class="row">
+        <button id="record-btn" type="button">Start Recording</button>
+        <button id="stop-btn" type="button" class="secondary" disabled>Stop &amp; Analyze</button>
+        <span id="mic-status" class="status" role="status">Idle</span>
+      </div>
+    </section>
+
+    <section aria-labelledby="upload-heading">
+      <h2 id="upload-heading">Audio File</h2>
+      <form id="upload-form" class="row">
+        <input id="file-input" name="audio" type="file" accept="audio/*">
+        <button id="upload-btn" type="submit">Analyze File</button>
+      </form>
+    </section>
+
+    <div id="error-box" class="error hidden" role="alert"></div>
+
+    <section id="result-section" class="hidden" aria-labelledby="result-heading">
+      <h2 id="result-heading">Result</h2>
+      <dl>
+        <dt>Mode</dt>
+        <dd id="res-stage">-</dd>
+        <dt>Gender</dt>
+        <dd id="res-gender">-</dd>
+        <dt>Gender confidence</dt>
+        <dd id="res-confidence">-</dd>
+        <dt>Language</dt>
+        <dd id="res-language">-</dd>
+        <dt>Language confidence</dt>
+        <dd id="res-language-confidence">-</dd>
+        <dt>Audio quality</dt>
+        <dd id="res-quality">-</dd>
+        <dt>Processing time</dt>
+        <dd id="res-time">-</dd>
+      </dl>
+    </section>
+  </main>
+
+  <script>
+    (function () {
+      const liveStartBtn = document.getElementById("live-start-btn");
+      const liveStopBtn = document.getElementById("live-stop-btn");
+      const liveStatus = document.getElementById("live-status");
+      const recordBtn = document.getElementById("record-btn");
+      const stopBtn = document.getElementById("stop-btn");
+      const micStatus = document.getElementById("mic-status");
+      const uploadForm = document.getElementById("upload-form");
+      const fileInput = document.getElementById("file-input");
+      const uploadBtn = document.getElementById("upload-btn");
+      const errorBox = document.getElementById("error-box");
+      const resultSection = document.getElementById("result-section");
+      const resStage = document.getElementById("res-stage");
+      const resGender = document.getElementById("res-gender");
+      const resConfidence = document.getElementById("res-confidence");
+      const resLanguage = document.getElementById("res-language");
+      const resLanguageConfidence = document.getElementById("res-language-confidence");
+      const resQuality = document.getElementById("res-quality");
+      const resTime = document.getElementById("res-time");
+
+      let mediaRecorder = null;
+      let activeStream = null;
+      let chunks = [];
+      let isBusy = false;
+
+      let liveWs = null;
+      let liveStream = null;
+      let liveCtx = null;
+      let liveSource = null;
+      let liveWorklet = null;
+      let liveMute = null;
+      let liveActive = false;
+      let liveStopping = false;
+
+      const WORKLET_CODE = [
+        "class Resample16kProcessor extends AudioWorkletProcessor {",
+        "  constructor(options) {",
+        "    super();",
+        "    const opts = (options && options.processorOptions) || {};",
+        "    this.targetSr = opts.targetSampleRate || 16000;",
+        "    this.srcSr = sampleRate || this.targetSr;",
+        "    this.ratio = this.srcSr / this.targetSr;",
+        "    this.inBuf = [];",
+        "    this.phase = 0;",
+        "    this.outChunk = new Float32Array(2048);",
+        "    this.outLen = 0;",
+        "    this.port.onmessage = (event) => {",
+        "      if (event.data && event.data.type === 'flush') {",
+        "        this._flush();",
+        "      }",
+        "    };",
+        "  }",
+        "  process(inputs) {",
+        "    const input = inputs && inputs[0] && inputs[0][0];",
+        "    if (!input || !input.length) return true;",
+        "    for (let i = 0; i < input.length; i++) {",
+        "      const v = input[i];",
+        "      this.inBuf.push(Number.isFinite(v) ? v : 0);",
+        "    }",
+        "    if (Math.abs(this.ratio - 1.0) < 1e-6) {",
+        "      while (this.inBuf.length > 0) {",
+        "        this._pushOut(this.inBuf.shift());",
+        "      }",
+        "      return true;",
+        "    }",
+        "    const halfWin = Math.max(1, Math.floor(this.ratio * 0.5));",
+        "    while (this.phase + halfWin + 1 < this.inBuf.length) {",
+        "      const idx = Math.floor(this.phase);",
+        "      const frac = this.phase - idx;",
+        "      let sample;",
+        "      if (this.ratio > 1.5) {",
+        "        const start = Math.max(0, idx - halfWin);",
+        "        const end = Math.min(this.inBuf.length - 1, idx + halfWin);",
+        "        let acc = 0;",
+        "        for (let k = start; k <= end; k++) acc += this.inBuf[k];",
+        "        sample = acc / (end - start + 1);",
+        "      } else {",
+        "        const s0 = this.inBuf[idx];",
+        "        const s1 = this.inBuf[idx + 1];",
+        "        sample = s0 + (s1 - s0) * frac;",
+        "      }",
+        "      this._pushOut(sample);",
+        "      this.phase += this.ratio;",
+        "    }",
+        "    const drop = Math.max(0, Math.floor(this.phase) - halfWin);",
+        "    if (drop > 0) {",
+        "      this.inBuf.splice(0, drop);",
+        "      this.phase -= drop;",
+        "    }",
+        "    return true;",
+        "  }",
+        "  _pushOut(val) {",
+        "    this.outChunk[this.outLen++] = val;",
+        "    if (this.outLen >= this.outChunk.length) {",
+        "      const frame = this.outChunk.slice(0, this.outLen);",
+        "      this.port.postMessage(frame.buffer, [frame.buffer]);",
+        "      this.outLen = 0;",
+        "    }",
+        "  }",
+        "  _flush() {",
+        "    if (Math.abs(this.ratio - 1.0) < 1e-6) {",
+        "      while (this.inBuf.length > 0) {",
+        "        this._pushOut(this.inBuf.shift());",
+        "      }",
+        "    } else {",
+        "      while (this.phase < this.inBuf.length) {",
+        "        const idx = Math.floor(this.phase);",
+        "        const nextIdx = Math.min(this.inBuf.length - 1, idx + 1);",
+        "        const frac = this.phase - idx;",
+        "        const sample = this.inBuf[idx] + (this.inBuf[nextIdx] - this.inBuf[idx]) * frac;",
+        "        this._pushOut(sample);",
+        "        this.phase += this.ratio;",
+        "      }",
+        "      this.inBuf = [];",
+        "      this.phase = 0;",
+        "    }",
+        "    if (this.outLen > 0) {",
+        "      const frame = this.outChunk.slice(0, this.outLen);",
+        "      this.port.postMessage(frame.buffer, [frame.buffer]);",
+        "      this.outLen = 0;",
+        "    }",
+        "    this.port.postMessage({ type: 'flushed' });",
+        "  }",
+        "}",
+        "registerProcessor('resample-16k-processor', Resample16kProcessor);"
+      ].join(String.fromCharCode(10));
+
+      function stopStreamTracks(stream) {
+        if (!stream || typeof stream.getTracks !== "function") return;
+        for (const track of stream.getTracks()) {
+          try {
+            track.stop();
+          } catch (_) {}
+        }
+      }
+
+      function syncControls() {
+        const recording = Boolean(mediaRecorder && mediaRecorder.state === "recording");
+        const locked = isBusy || recording || liveActive;
+        liveStartBtn.disabled = locked;
+        liveStopBtn.disabled = !liveActive || liveStopping;
+        recordBtn.disabled = locked;
+        stopBtn.disabled = isBusy || !recording;
+        uploadBtn.disabled = locked;
+        fileInput.disabled = locked;
+      }
+
+      function setBusy(busy, statusText) {
+        isBusy = busy;
+        syncControls();
+        if (statusText !== undefined) {
+          micStatus.textContent = statusText;
+        }
+      }
+
+      function showError(message) {
+        errorBox.textContent = message;
+        errorBox.classList.remove("hidden");
+      }
+
+      function clearError() {
+        errorBox.textContent = "";
+        errorBox.classList.add("hidden");
+      }
+
+      function renderResult(data, stageLabel) {
+        const gender = data && data.gender ? data.gender : {};
+        const prediction = typeof gender.prediction === "string" ? gender.prediction : "unknown";
+        const confNum = typeof gender.confidence === "number" ? gender.confidence : 0;
+        const lang = data && data.language ? data.language : {};
+        const langPred = typeof lang.prediction === "string" ? lang.prediction : "unknown";
+        const langConf = typeof lang.confidence === "number" ? lang.confidence : 0;
+        const quality = typeof data.audio_quality === "string" ? data.audio_quality : "insufficient";
+        const procMs = typeof data.processing_ms === "number" ? data.processing_ms : 0;
+
+        resStage.textContent = stageLabel || "upload";
+        resGender.textContent = prediction;
+        resConfidence.textContent = (confNum * 100).toFixed(1) + "%";
+        resLanguage.textContent = langPred;
+        resLanguageConfidence.textContent = (langConf * 100).toFixed(1) + "%";
+        resQuality.textContent = quality;
+        resQuality.className = "";
+        if (quality === "good" || quality === "degraded" || quality === "insufficient") {
+          resQuality.classList.add("quality-" + quality);
+        }
+        resTime.textContent = procMs + " ms";
+        resultSection.classList.remove("hidden");
+      }
+
+      function cleanupLiveAudio() {
+        if (liveWorklet) {
+          try {
+            liveWorklet.port.onmessage = null;
+            liveWorklet.disconnect();
+          } catch (_) {}
+          liveWorklet = null;
+        }
+        if (liveMute) {
+          try {
+            liveMute.disconnect();
+          } catch (_) {}
+          liveMute = null;
+        }
+        if (liveSource) {
+          try {
+            liveSource.disconnect();
+          } catch (_) {}
+          liveSource = null;
+        }
+        if (liveCtx) {
+          try {
+            liveCtx.close();
+          } catch (_) {}
+          liveCtx = null;
+        }
+        stopStreamTracks(liveStream);
+        liveStream = null;
+      }
+
+      function teardownLiveSession(statusText) {
+        cleanupLiveAudio();
+        if (liveWs) {
+          try {
+            liveWs.onopen = null;
+            liveWs.onmessage = null;
+            liveWs.onerror = null;
+            liveWs.onclose = null;
+            if (liveWs.readyState === WebSocket.OPEN || liveWs.readyState === WebSocket.CONNECTING) {
+              liveWs.close();
+            }
+          } catch (_) {}
+          liveWs = null;
+        }
+        liveActive = false;
+        liveStopping = false;
+        liveStatus.textContent = statusText || "Idle";
+        syncControls();
+      }
+
+      async function submitAudio(blob, filename) {
+        clearError();
+        setBusy(true, "Analyzing...");
+        try {
+          const form = new FormData();
+          form.append("audio", blob, filename);
+
+          const response = await fetch("/analyze", { method: "POST", body: form });
+          if (!response.ok) {
+            let detail = "Request failed (HTTP " + response.status + ")";
+            try {
+              const errBody = await response.json();
+              if (errBody && typeof errBody.detail === "string") {
+                detail = errBody.detail;
+              }
+            } catch (_) {}
+            throw new Error(detail);
+          }
+          const data = await response.json();
+          renderResult(data, "file / clip");
+        } catch (err) {
+          showError(err && err.message ? err.message : "Failed to analyze audio.");
+        } finally {
+          setBusy(false, "Idle");
+        }
+      }
+
+      function pickMimeType() {
+        if (typeof MediaRecorder === "undefined" || typeof MediaRecorder.isTypeSupported !== "function") {
+          return "";
+        }
+        const candidates = ["audio/webm;codecs=opus", "audio/webm", "audio/ogg;codecs=opus"];
+        for (const candidate of candidates) {
+          if (MediaRecorder.isTypeSupported(candidate)) {
+            return candidate;
+          }
+        }
+        return "";
+      }
+
+      function formatMicError(err) {
+        const name = err && err.name ? err.name : "";
+        if (name === "NotAllowedError" || name === "PermissionDeniedError") {
+          return "Microphone permission was denied. Allow microphone access or upload an audio file instead.";
+        }
+        if (name === "NotFoundError" || name === "DevicesNotFoundError") {
+          return "No microphone was found on this device.";
+        }
+        return err && err.message ? "Microphone error: " + err.message : "Could not access microphone.";
+      }
+
+      liveStartBtn.addEventListener("click", async function () {
+        if (isBusy || liveActive) return;
+        clearError();
+
+        if (!navigator.mediaDevices || typeof navigator.mediaDevices.getUserMedia !== "function") {
+          showError("Microphone streaming is not supported in this browser or context.");
+          return;
+        }
+        const AudioCtx = window.AudioContext || window.webkitAudioContext;
+        if (!AudioCtx || typeof AudioWorkletNode === "undefined" || typeof WebSocket === "undefined") {
+          showError("AudioWorklet or WebSocket streaming is not supported in this browser.");
+          return;
+        }
+
+        liveActive = true;
+        liveStopping = false;
+        liveStatus.textContent = "Connecting...";
+        syncControls();
+
+        let stream = null;
+        try {
+          stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        } catch (err) {
+          liveActive = false;
+          liveStatus.textContent = "Idle";
+          syncControls();
+          showError(formatMicError(err));
+          return;
+        }
+        liveStream = stream;
+
+        const wsProto = location.protocol === "https:" ? "wss:" : "ws:";
+        const wsUrl = wsProto + "//" + location.host + "/stream";
+        let blobUrl = null;
+
+        try {
+          liveWs = new WebSocket(wsUrl);
+          liveWs.binaryType = "arraybuffer";
+
+          const wsOpened = new Promise(function (resolve, reject) {
+            liveWs.onopen = function () { resolve(); };
+            liveWs.onerror = function () { reject(new Error("WebSocket connection failed.")); };
+            liveWs.onclose = function (ev) {
+              if (!liveStopping) {
+                reject(new Error("Stream closed unexpectedly (code " + ev.code + ")."));
+              }
+            };
+          });
+
+          await wsOpened;
+
+          liveCtx = new AudioCtx();
+          if (liveCtx.state === "suspended") {
+            await liveCtx.resume();
+          }
+          blobUrl = URL.createObjectURL(new Blob([WORKLET_CODE], { type: "application/javascript" }));
+          await liveCtx.audioWorklet.addModule(blobUrl);
+          URL.revokeObjectURL(blobUrl);
+          blobUrl = null;
+
+          liveSource = liveCtx.createMediaStreamSource(liveStream);
+          liveWorklet = new AudioWorkletNode(liveCtx, "resample-16k-processor", {
+            processorOptions: { targetSampleRate: 16000 }
+          });
+          liveMute = liveCtx.createGain();
+          liveMute.gain.value = 0;
+
+          let resolveFlush = null;
+
+          liveWorklet.port.onmessage = function (event) {
+            if (event.data instanceof ArrayBuffer) {
+              if (liveWs && liveWs.readyState === WebSocket.OPEN) {
+                liveWs.send(event.data);
+              }
+              return;
+            }
+            if (event.data && event.data.type === "flushed" && resolveFlush) {
+              const fn = resolveFlush;
+              resolveFlush = null;
+              fn();
+            }
+          };
+
+          liveWorklet._flushPending = function () {
+            return new Promise(function (resolve) {
+              const timer = setTimeout(function () {
+                if (resolveFlush) {
+                  resolveFlush = null;
+                  resolve();
+                }
+              }, 250);
+              resolveFlush = function () {
+                clearTimeout(timer);
+                resolve();
+              };
+              try {
+                liveWorklet.port.postMessage({ type: "flush" });
+              } catch (_) {
+                clearTimeout(timer);
+                resolveFlush = null;
+                resolve();
+              }
+            });
+          };
+
+          liveSource.connect(liveWorklet);
+          liveWorklet.connect(liveMute);
+          liveMute.connect(liveCtx.destination);
+          liveStatus.textContent = "Live";
+          syncControls();
+
+          liveWs.onmessage = function (event) {
+            let msg;
+            try {
+              msg = JSON.parse(event.data);
+            } catch (_) {
+              return;
+            }
+            if (msg.type === "partial") {
+              const sec = typeof msg.buffered_s === "number" ? msg.buffered_s.toFixed(1) + "s" : "";
+              liveStatus.textContent = sec ? "Live (" + sec + ")" : "Live";
+              renderResult(msg, "live (partial)");
+            } else if (msg.type === "final") {
+              renderResult(msg, "live (final)");
+              teardownLiveSession("Done");
+            } else if (msg.type === "error") {
+              showError(typeof msg.detail === "string" ? msg.detail : "Streaming error.");
+              teardownLiveSession("Idle");
+            }
+          };
+
+          liveWs.onerror = function () {
+            showError("WebSocket stream error.");
+            teardownLiveSession("Idle");
+          };
+
+          liveWs.onclose = function () {
+            if (liveActive) {
+              if (!liveStopping) {
+                showError("WebSocket stream disconnected.");
+              }
+              teardownLiveSession("Idle");
+            }
+          };
+        } catch (err) {
+          if (blobUrl) {
+            URL.revokeObjectURL(blobUrl);
+          }
+          teardownLiveSession("Idle");
+          showError(err && err.message ? err.message : "Could not start live stream.");
+        }
+      });
+
+      liveStopBtn.addEventListener("click", async function () {
+        if (!liveActive || liveStopping) return;
+        liveStopping = true;
+        liveStatus.textContent = "Finalizing...";
+        syncControls();
+        if (liveWorklet && typeof liveWorklet._flushPending === "function") {
+          await liveWorklet._flushPending();
+        }
+        cleanupLiveAudio();
+        if (liveWs && liveWs.readyState === WebSocket.OPEN) {
+          try {
+            liveWs.send(JSON.stringify({ type: "stop" }));
+          } catch (_) {
+            teardownLiveSession("Idle");
+            showError("Failed to finalize stream.");
+          }
+        } else {
+          teardownLiveSession("Idle");
+        }
+      });
+
+      recordBtn.addEventListener("click", async function () {
+        if (isBusy || liveActive) return;
+        clearError();
+
+        if (!navigator.mediaDevices || typeof navigator.mediaDevices.getUserMedia !== "function") {
+          showError("Microphone recording is not supported in this browser or context.");
+          return;
+        }
+        if (typeof MediaRecorder === "undefined") {
+          showError("MediaRecorder is not supported in this browser.");
+          return;
+        }
+
+        try {
+          activeStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        } catch (err) {
+          showError(formatMicError(err));
+          return;
+        }
+
+        chunks = [];
+        try {
+          const mimeType = pickMimeType();
+          mediaRecorder = mimeType
+            ? new MediaRecorder(activeStream, { mimeType: mimeType })
+            : new MediaRecorder(activeStream);
+        } catch (err) {
+          stopStreamTracks(activeStream);
+          activeStream = null;
+          mediaRecorder = null;
+          showError(formatMicError(err));
+          return;
+        }
+
+        mediaRecorder.ondataavailable = function (event) {
+          if (event.data && event.data.size > 0) {
+            chunks.push(event.data);
+          }
+        };
+
+        mediaRecorder.onerror = function () {
+          stopStreamTracks(activeStream);
+          activeStream = null;
+          mediaRecorder = null;
+          setBusy(false, "Idle");
+          showError("Recording failed. Please try again.");
+        };
+
+        mediaRecorder.onstop = async function () {
+          const streamToStop = activeStream;
+          const recordedType = (mediaRecorder && mediaRecorder.mimeType) || "audio/webm";
+          activeStream = null;
+          mediaRecorder = null;
+          stopStreamTracks(streamToStop);
+
+          const blob = new Blob(chunks, { type: recordedType });
+          chunks = [];
+          if (!blob.size) {
+            setBusy(false, "Idle");
+            showError("Recorded audio was empty.");
+            return;
+          }
+          await submitAudio(blob, "recording.webm");
+        };
+
+        mediaRecorder.start();
+        setBusy(false, "Recording...");
+      });
+
+      stopBtn.addEventListener("click", function () {
+        if (!mediaRecorder || mediaRecorder.state !== "recording") return;
+        stopBtn.disabled = true;
+        micStatus.textContent = "Stopping...";
+        try {
+          mediaRecorder.stop();
+        } catch (err) {
+          stopStreamTracks(activeStream);
+          activeStream = null;
+          mediaRecorder = null;
+          setBusy(false, "Idle");
+          showError("Could not stop recording cleanly.");
+        }
+      });
+
+      uploadForm.addEventListener("submit", async function (event) {
+        event.preventDefault();
+        if (isBusy || liveActive) return;
+        const file = fileInput.files && fileInput.files[0];
+        if (!file) {
+          showError("Choose an audio file before analyzing.");
+          return;
+        }
+        if (file.size === 0) {
+          showError("Selected file is empty.");
+          return;
+        }
+        await submitAudio(file, file.name || "upload.audio");
+      });
+    })();
+  </script>
+</body>
+</html>

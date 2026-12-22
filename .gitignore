@@ -3,6 +3,25 @@ __pycache__/
 .venv/
 venv/
 .env
+.env.*
+*.pem
+*.key
 .pytest_cache/
 .DS_Store
 *.egg-info/
+
+# Generated audio and evaluation datasets
+*.wav
+*.mp3
+*.webm
+*.ogg
+*.flac
+*.m4a
+*.opus
+eval_data/
+eval_results/
+datasets/
+data/
+*.jsonl
+*.parquet
+*.tar.gz
